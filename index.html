@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HomeCare360 Ticket Board (Prototype)</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;background:#eef0f3;color:#1d232b}
+header{background:#161b22;color:#fff;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}
+.tag{border:1px solid #c9a35b;color:#e6c585;border-radius:20px;padding:1px 10px;font-size:12px}
+.grow{flex:1}
+button,input,select,textarea{font:inherit;border:1px solid #cbd1d8;border-radius:8px;padding:7px 10px;background:#fff;color:inherit;max-width:100%}
+button{cursor:pointer}
+button.main{background:#b4883c;border-color:#b4883c;color:#fff;font-weight:600}
+button.danger{color:#b3261e}
+.bar{display:flex;gap:8px;padding:10px 16px;flex-wrap:wrap}
+#board{display:flex;gap:10px;overflow-x:auto;padding:0 16px 16px;align-items:flex-start;height:calc(100vh - 120px)}
+.col{flex:0 0 250px;background:#e2e5ea;border-radius:10px;display:flex;flex-direction:column;max-height:100%}
+.col h2{font-size:13px;margin:0;padding:9px 12px;border-top:4px solid var(--c);border-radius:10px 10px 0 0;display:flex;justify-content:space-between}
+.cards{padding:8px;overflow-y:auto;min-height:80px}
+.col.ok{outline:2px dashed #b4883c}
+.col.no{opacity:.45}
+.card{background:#fff;border-radius:8px;padding:10px;margin-bottom:8px;border-left:4px solid var(--u);cursor:pointer;box-shadow:0 1px 2px #0002}
+.card b{display:block}
+.muted{color:#66707c;font-size:12px}
+.chip{display:inline-block;border-radius:5px;padding:0 6px;font-size:11px;background:#eef0f3;margin:5px 4px 0 0}
+.chip.e{background:#fde2e0;color:#9b1c14;font-weight:700}
+dialog{border:0;border-radius:12px;padding:0;width:min(620px,96vw);max-height:92vh}
+dialog::backdrop{background:#0008}
+.box{padding:18px}
+.box h3{margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:560px){.grid{grid-template-columns:1fr}}
+label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#4b5560}
+label input,label select,label textarea{font-size:14px}
+.full{grid-column:1/-1}
+.path{border:1px solid #cbd1d8;border-radius:8px;padding:8px 10px;display:flex;gap:8px;margin-bottom:6px;cursor:pointer}
+.steps{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.steps span{font-size:11px;padding:2px 8px;border-radius:12px;background:#eef0f3}
+.steps .done{background:#dcefdc}
+.steps .now{background:#161b22;color:#fff}
+.panel{background:#f6f7f9;border-radius:8px;padding:10px;margin:10px 0}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+ul{padding-left:18px;margin:6px 0}
+#msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#161b22;color:#fff;border-radius:8px;padding:9px 14px;display:none;z-index:9;max-width:92vw}
+</style>
+</head>
+<body>
+<header>
+  <h1>HomeCare360</h1><span class="tag">Prototype · sample data · nothing is sent</span>
+  <span class="grow"></span>
+  <button id="reset">Reset demo</button>
+  <button class="main" id="new">+ New ticket</button>
+</header>
+<div class="bar">
+  <input id="q" placeholder="Search client, address, problem">
+  <select id="fp"><option value="">All paths</option></select>
+  <select id="fu"><option value="">All urgency</option><option>Emergency</option><option>Soon</option><option>Routine</option></select>
+  <label style="flex-direction:row;align-items:center"><input type="checkbox" id="showClosed" checked> Show closed</label>
+</div>
+<div id="board"></div>
+<dialog id="dlg"><div class="box" id="box"></div></dialog>
+<div id="msg" role="status"></div>
+<script>
+const STAGES={new:["New Ticket","#6b7785"],eval:["Evaluation","#7b61c9"],sub:["Subcontractor Quote","#2f80c3"],internal:["Internal Quote","#1b9aaa"],client:["Client Approval","#d08a1e"],sched:["Scheduling","#5b8c3a"],work:["Work In Progress","#2e7d32"],check:["Completion Check","#00695c"],bill:["Billing","#8d5a2b"],closed:["Closed","#3b4350"]};
+const PATHS={
+ sub:{name:"Subcontractor quote needed",hint:"Ask trade partners for a price, then client approves.",flow:["new","eval","sub","client","sched","work","check","bill","closed"]},
+ team:{name:"Internal team (no quote)",hint:"Our team fixes it. No price for the client.",flow:["new","eval","sched","work","check","closed"]},
+ quote:{name:"Internal quote",hint:"We price it ourselves, then client approves.",flow:["new","eval","internal","client","sched","work","check","bill","closed"]}};
+const KEY="hc360-proto-v1";
+const UC={Emergency:"#c62828",Soon:"#e08a00",Routine:"#4b8f5a"};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=n=>"$"+Number(n||0).toLocaleString("en-US");
+const now=()=>new Date().toLocaleString("en-US",{timeZone:"America/New_York",dateStyle:"short",timeStyle:"short"})+" NY";
+
+function sample(){
+ const t=(n,client,address,title,urgency,path,stage,extra)=>Object.assign({id:"HC-"+n,client,address,phone:"(609) 555-01"+(n%100),member:"Member",trade:"General",cover:"Not decided",title,desc:title,urgency,path,stage,quotes:[],lines:[],assignee:"",date:"",log:["Sample ticket"]},extra||{});
+ return [
+  t(1001,"Sample Client A","1 Example Lane","Water leaking under kitchen sink","Emergency","team","new",{trade:"Plumbing"}),
+  t(1002,"Sample Client B","2 Example Road","AC not cooling upstairs","Soon","sub","sub",{trade:"HVAC",quotes:[{who:"Sample HVAC Co",amt:850}]}),
+  t(1003,"Sample Client C","3 Example Court","Add shelves in mudroom","Routine","quote","internal",{trade:"Carpentry"}),
+  t(1004,"Sample Client D","4 Example Drive","Sticking front door","Routine","team","sched",{trade:"Carpentry"}),
+  t(1005,"Sample Client E","5 Example Way","Cracked shower grout","Soon","quote","client",{trade:"Tile",lines:[{what:"Labor",amt:300},{what:"Materials",amt:90}],price:390})];
+}
+let tickets;
+try{tickets=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!Array.isArray(tickets))tickets=sample();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(tickets))}catch(e){}};
+let toastTimer;
+function toast(m){const el=$("#msg");(($("#dlg").open)?$("#dlg"):document.body).appendChild(el);el.textContent=m;el.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.display="none",3200)}
+
+// what must be true before a ticket can leave its current stage
+function blocker(t){
+ if(t.declined)return "This ticket was declined by the client.";
+ if(t.stage==="sub"&&!(t.price>0))return "Add a subcontractor quote and choose one first.";
+ if(t.stage==="internal"&&!(t.price>0))return "Add at least one quote line first.";
+ if(t.stage==="client"&&!t.approved)return "Record the client's approval first.";
+ if(t.stage==="sched"&&!(t.assignee&&t.date))return "Set who is going and the visit date first.";
+ if(t.stage==="check"&&!t.confirmed)return "Confirm the work was checked first.";
+ return "";
+}
+const flow=t=>PATHS[t.path].flow;
+const nextStage=t=>flow(t)[flow(t).indexOf(t.stage)+1];
+const prevStage=t=>flow(t)[flow(t).indexOf(t.stage)-1];
+function canMove(t,to){
+ if(to===t.stage)return "";
+ const f=flow(t),a=f.indexOf(t.stage),b=f.indexOf(to);
+ if(b<0)return `"${STAGES[to][0]}" is not part of the path: ${PATHS[t.path].name}.`;
+ if(t.declined)return "This ticket was declined by the client.";
+ if(b<a)return "";
+ if(b>a+1)return "Move one stage at a time.";
+ return blocker(t);
+}
+function move(t,to){
+ const why=canMove(t,to);if(why){toast(why);return}
+ if(to===t.stage)return;
+ const back=flow(t).indexOf(to)<flow(t).indexOf(t.stage);
+ t.stage=to;t.log.push(`${now()}: moved ${back?"back ":""}to ${STAGES[to][0]}`);
+ if(back&&["eval","sub","internal","client"].includes(to))t.approved=false;
+ if(back)t.confirmed=false;
+ save();render();
+}
+
+function render(){
+ const q=$("#q").value.toLowerCase(),fp=$("#fp").value,fu=$("#fu").value,order=Object.keys(UC);
+ const list=tickets.filter(t=>(!fp||t.path===fp)&&(!fu||t.urgency===fu)&&(t.id+t.client+t.address+t.title).toLowerCase().includes(q))
+  .sort((a,b)=>order.indexOf(a.urgency)-order.indexOf(b.urgency));
+ $("#board").innerHTML=Object.entries(STAGES).filter(([k])=>k!=="closed"||$("#showClosed").checked).map(([k,[name,c]])=>{
+  const cs=list.filter(t=>t.stage===k);
+  return `<section class="col" data-s="${k}" style="--c:${c}"><h2>${name}<span class="muted">${cs.length}</span></h2><div class="cards">${cs.map(t=>
+   `<div class="card" draggable="true" tabindex="0" data-id="${t.id}" style="--u:${UC[t.urgency]}"><span class="muted">${t.id}</span><b>${esc(t.title)}</b><div>${esc(t.client)}</div><div class="muted">${esc(t.address)}</div>
+   <span class="chip ${t.urgency==="Emergency"?"e":""}">${t.urgency}</span><span class="chip">${esc(t.trade)}</span><span class="chip">${PATHS[t.path].name}</span>${t.price?`<span class="chip">${money(t.price)}</span>`:""}${t.declined?'<span class="chip e">Declined</span>':""}</div>`).join("")}</div></section>`}).join("");
+}
+
+const board=$("#board");let drag;
+board.addEventListener("click",e=>{const c=e.target.closest(".card");if(c)openTicket(c.dataset.id)});
+board.addEventListener("keydown",e=>{const c=e.target.closest(".card");if(c&&e.key==="Enter"){e.preventDefault();openTicket(c.dataset.id)}});
+board.addEventListener("dragstart",e=>{const c=e.target.closest(".card");if(!c)return;drag=tickets.find(t=>t.id===c.dataset.id);e.dataTransfer.setData("text",drag.id);
+ board.querySelectorAll(".col").forEach(col=>col.classList.add(canMove(drag,col.dataset.s)?"no":"ok"))});
+board.addEventListener("dragover",e=>{if(e.target.closest(".col"))e.preventDefault()});
+board.addEventListener("drop",e=>{const col=e.target.closest(".col");e.preventDefault();if(col&&drag)move(drag,col.dataset.s)});
+board.addEventListener("dragend",()=>{drag=null;board.querySelectorAll(".col").forEach(c=>c.classList.remove("ok","no"))});
+
+const pathPicker=sel=>Object.entries(PATHS).map(([k,p])=>`<label class="path" style="flex-direction:row"><input type="radio" name="path" value="${k}" ${k===sel?"checked":""} required><span><b>${p.name}</b><br>${p.hint}</span></label>`).join("");
+const opts=(a,sel)=>a.map(v=>`<option ${v===sel?"selected":""}>${v}</option>`).join("");
+
+function newTicket(){
+ $("#box").innerHTML=`<h3>New ticket (complaint form)</h3><form id="f"><div class="grid">
+ <label>Client name *<input name="client" required></label><label>Phone *<input name="phone" required></label>
+ <label class="full">Home address *<input name="address" required></label>
+ <label>Membership<select name="member">${opts(["Member","Not a member"])}</select></label>
+ <label>Trade<select name="trade">${opts(["General","Plumbing","Electrical","HVAC","Roofing","Carpentry","Tile","Painting","Appliance"])}</select></label>
+ <label>Urgency<select name="urgency">${opts(["Emergency","Soon","Routine"],"Soon")}</select></label>
+ <label>Who pays?<select name="cover">${opts(["Not decided","Builder warranty","HomeCare360 plan","Client pays"])}</select></label>
+ <label class="full">Problem in one line *<input name="title" required></label>
+ <label class="full">What did the client say?<textarea name="desc" rows="3"></textarea></label>
+ <div class="full"><div class="muted">How will this be handled? *</div>${pathPicker()}</div></div>
+ <div class="row"><button class="main">Save ticket</button><button type="button" data-x>Cancel</button></div></form>`;
+ $("#f").onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
+  const n=Math.max(1000,...tickets.map(t=>+t.id.slice(3)))+1;
+  tickets.push(Object.assign(d,{id:"HC-"+n,stage:"new",quotes:[],lines:[],assignee:"",date:"",log:[now()+": ticket created"]}));
+  save();render();$("#dlg").close();toast("Ticket HC-"+n+" created")};
+ $("#dlg").showModal();
+}
+
+function stagePanel(t){
+ if(t.declined)return `<b>Client declined.</b><div class="row"><button data-a="closeDeclined">Close ticket</button></div>`;
+ switch(t.stage){
+  case"new":return `Check the details, then start evaluation.`;
+  case"eval":return `<b>Confirm how to handle it</b>${pathPicker(t.path)}`;
+  case"sub":return `<b>Subcontractor quotes</b><ul>${t.quotes.map((q,i)=>`<li>${esc(q.who)}: ${money(q.amt)} <button data-a="pick" data-i="${i}">${t.pick===i?"Chosen ✓":"Choose"}</button></li>`).join("")||"<li>No quotes yet</li>"}</ul>
+   <div class="row"><input id="a" placeholder="Company"><input id="b" type="number" min="0" placeholder="Their price $"><button data-a="addQuote">Add quote</button></div>
+   <div class="row">Price to client $ <input id="price" type="number" min="0" value="${t.price||""}"></div>`;
+  case"internal":return `<b>Internal quote</b><ul>${t.lines.map(l=>`<li>${esc(l.what)}: ${money(l.amt)}</li>`).join("")||"<li>No lines yet</li>"}</ul><b>Total: ${money(t.price)}</b>
+   <div class="row"><input id="a" placeholder="Labor or material"><input id="b" type="number" min="0" placeholder="Amount $"><button data-a="addLine">Add line</button></div>`;
+  case"client":return `<b>Price to client: ${money(t.price)}</b><br>${t.approved?"Client approved ✓":"Waiting for the client's answer."}<div class="row"><button data-a="approve">Client approved</button><button class="danger" data-a="decline">Client declined</button></div>`;
+  case"sched":return `<b>Schedule the visit</b><div class="row"><input id="assignee" placeholder="Who is going" value="${esc(t.assignee)}"><input id="date" type="datetime-local" value="${esc(t.date)}"></div><div class="muted">New York time</div>`;
+  case"work":return `Assigned to <b>${esc(t.assignee)}</b> on ${esc(t.date.replace("T"," "))} (New York). Move on when the work is finished.`;
+  case"check":return `<label style="flex-direction:row;font-size:14px"><input type="checkbox" id="confirmed" ${t.confirmed?"checked":""}> Work checked and client is satisfied</label>`;
+  case"bill":return `Send the invoice outside this prototype. Amount: <b>${money(t.price)}</b>. Close the ticket when billing is done.`;
+  default:return "This ticket is closed.";
+ }
+}
+
+function openTicket(id){
+ const t=tickets.find(x=>x.id===id),f=flow(t),i=f.indexOf(t.stage);
+ $("#box").innerHTML=`<h3>${t.id} · ${esc(t.title)}</h3>
+ <div>${esc(t.client)} · ${esc(t.phone)}<br>${esc(t.address)}</div>
+ <div class="muted">${t.urgency} · ${esc(t.trade)} · ${esc(t.member)} · Pays: ${esc(t.cover)}</div><p>${esc(t.desc)}</p>
+ <div class="steps">${f.map((s,n)=>`<span class="${n<i?"done":n===i?"now":""}">${STAGES[s][0]}</span>`).join("")}</div>
+ <div class="panel">${stagePanel(t)}</div>
+ <div class="row">${i>0&&!t.declined?`<button data-a="back">← ${STAGES[prevStage(t)][0]}</button>`:""}${nextStage(t)&&!t.declined?`<button class="main" data-a="next">Move to ${STAGES[nextStage(t)][0]} →</button>`:""}<button data-x>Done</button></div>
+ <details><summary class="muted">History</summary><ul class="muted">${t.log.map(l=>`<li>${esc(l)}</li>`).join("")}</ul></details>`;
+ const box=$("#box");
+ box.onchange=e=>{const el=e.target;
+  if(el.name==="path"){t.path=el.value;t.price=0;t.pick=undefined;t.approved=false;t.log.push(now()+": path set to "+PATHS[t.path].name)}
+  else if(el.id==="price")t.price=+el.value;
+  else if(el.id==="assignee")t.assignee=el.value.trim();
+  else if(el.id==="date")t.date=el.value;
+  else if(el.id==="confirmed")t.confirmed=el.checked;
+  else return;
+  save();render();if(el.name==="path")openTicket(id)};
+ box.onclick=e=>{const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
+  const v=s=>(box.querySelector(s)?.value||"").trim();
+  if(a==="next")move(t,nextStage(t));
+  if(a==="back")move(t,prevStage(t));
+  if(a==="addQuote"||a==="addLine"){const what=v("#a"),amt=+v("#b");if(!what||!(amt>0)){toast("Enter a name and an amount.");return}
+   if(a==="addQuote")t.quotes.push({who:what,amt});else{t.lines.push({what,amt});t.price=t.lines.reduce((s,l)=>s+l.amt,0)}}
+  if(a==="pick"){t.pick=+b.dataset.i;if(!t.price)t.price=t.quotes[t.pick].amt;t.log.push(now()+": chose quote from "+t.quotes[t.pick].who)}
+  if(a==="approve"){t.approved=true;t.log.push(now()+": client approved "+money(t.price))}
+  if(a==="decline"){t.declined=true;t.log.push(now()+": client declined")}
+  if(a==="closeDeclined"){t.stage="closed";t.log.push(now()+": closed after decline")}
+  save();render();openTicket(id)};
+ if(!$("#dlg").open)$("#dlg").showModal();
+}
+
+$("#dlg").addEventListener("click",e=>{if(e.target.closest("[data-x]"))$("#dlg").close()});
+$("#dlg").addEventListener("close",()=>{$("#box").onclick=$("#box").onchange=null});
+$("#new").onclick=newTicket;
+$("#reset").onclick=()=>{tickets=sample();save();render();toast("Demo reset")};
+$("#fp").innerHTML+=Object.entries(PATHS).map(([k,p])=>`<option value="${k}">${p.name}</option>`).join("");
+["#q","#fp","#fu","#showClosed"].forEach(s=>$(s).addEventListener("input",render));
+render();
+</script>
+</body>
+</html>
