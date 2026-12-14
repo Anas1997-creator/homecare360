@@ -17,7 +17,7 @@ button{cursor:pointer}
 button.main{background:#b4883c;border-color:#b4883c;color:#fff;font-weight:600}
 button.danger{color:#b3261e}
 .bar{display:flex;gap:8px;padding:10px 16px;flex-wrap:wrap}
-#board{display:flex;gap:10px;overflow-x:auto;padding:0 16px 16px;align-items:flex-start;height:calc(100vh - 120px)}
+#board{display:flex;gap:10px;overflow-x:auto;padding:0 16px 16px;align-items:flex-start;height:calc(100vh - 170px)}
 .col{flex:0 0 250px;background:#e2e5ea;border-radius:10px;display:flex;flex-direction:column;max-height:100%}
 .col h2{font-size:13px;margin:0;padding:9px 12px;border-top:4px solid var(--c);border-radius:10px 10px 0 0;display:flex;justify-content:space-between}
 .cards{padding:8px;overflow-y:auto;min-height:80px}
@@ -46,6 +46,29 @@ label input,label select,label textarea{font-size:14px}
 .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 ul{padding-left:18px;margin:6px 0}
 #msg{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#161b22;color:#fff;border-radius:8px;padding:9px 14px;display:none;z-index:9;max-width:92vw}
+.tabs button.on,.count.on{background:#161b22;color:#fff}
+.count b{background:#eef0f3;color:#1d232b;border-radius:10px;padding:0 6px;margin-right:4px}
+.col h2{border:0;background:var(--c);color:#fff;border-radius:0;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 50%,calc(100% - 12px) 100%,0 100%);padding-right:20px}
+.col h2 .muted{color:#fff}
+.total{text-align:center;font-size:18px;padding:8px 0 2px;color:#4b5560}
+.quick{margin:4px 8px 0;border-style:dashed;background:transparent}
+.card a{color:#1f5fae;text-decoration:none}
+.top{display:flex;gap:8px;justify-content:space-between}
+.icons{display:flex;flex-direction:column;gap:4px;align-items:center}
+.icons a,.icons button{border:0;background:none;padding:0;font-size:15px;cursor:pointer}
+.badge{font-size:11px;background:#9aa3ad;color:#fff;border-radius:10px;padding:0 6px}
+.badge.late{background:#c62828}
+.who{display:flex;gap:6px;align-items:center;margin-top:4px}
+.av{width:22px;height:22px;border-radius:50%;background:#46566b;color:#fff;font-size:10px;display:grid;place-items:center}
+.link{border:0;background:none;padding:4px 0 0;color:#66707c;font-size:12px}
+#board.List,#board.Calendar{display:block;overflow:auto}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{border:1px solid #e2e5ea;padding:8px;text-align:left;vertical-align:top}
+tbody tr{cursor:pointer}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(90px,1fr));gap:4px;min-width:660px}
+.day{background:#fff;border-radius:6px;min-height:86px;padding:4px}
+.ev{display:block;width:100%;text-align:left;font-size:11px;padding:2px 4px;margin-top:3px;border-radius:4px}
+.scroll{position:fixed;top:55%;z-index:2;width:38px;height:56px;border-radius:30px;background:#161b22aa;color:#fff;border:0;font-size:20px}
 </style>
 </head>
 <body>
@@ -56,12 +79,14 @@ ul{padding-left:18px;margin:6px 0}
   <button class="main" id="new">+ New ticket</button>
 </header>
 <div class="bar">
+  <span class="tabs" id="tabs"></span><span id="counts"></span><button id="rules">⚙ Automation rules</button>
   <input id="q" placeholder="Search client, address, problem">
   <select id="fp"><option value="">All paths</option></select>
   <select id="fu"><option value="">All urgency</option><option>Emergency</option><option>Soon</option><option>Routine</option></select>
   <label style="flex-direction:row;align-items:center"><input type="checkbox" id="showClosed" checked> Show closed</label>
 </div>
 <div id="board"></div>
+<button class="scroll" id="sl" style="left:4px" aria-label="Scroll left">‹</button><button class="scroll" id="sr" style="right:4px" aria-label="Scroll right">›</button>
 <dialog id="dlg"><div class="box" id="box"></div></dialog>
 <div id="msg" role="status"></div>
 <script>
@@ -70,7 +95,13 @@ const PATHS={
  sub:{name:"Subcontractor quote needed",hint:"Ask trade partners for a price, then client approves.",flow:["new","eval","sub","client","sched","work","check","bill","closed"]},
  team:{name:"Internal team (no quote)",hint:"Our team fixes it. No price for the client.",flow:["new","eval","sched","work","check","closed"]},
  quote:{name:"Internal quote",hint:"We price it ourselves, then client approves.",flow:["new","eval","internal","client","sched","work","check","bill","closed"]}};
-const KEY="hc360-proto-v1";
+const KEY="hc360-proto-v2";
+const RKEY=KEY+"-rules";
+const PEOPLE=["Owner","Coordinator","Technician A","Technician B"];
+const day=(n=0)=>{const d=new Date(new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"})+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+const us=d=>d?d.slice(5,7)+"/"+d.slice(8,10)+"/"+d.slice(0,4):"";
+const initials=n=>n.split(" ").map(w=>w[0]).join("").slice(0,2);
+const DEFRULES={new:["Call the client back",0],sub:["Chase the subcontractor quote",2],client:["Follow up with the client",2],sched:["Confirm the visit with the client",1],bill:["Send the invoice",1]};
 const UC={Emergency:"#c62828",Soon:"#e08a00",Routine:"#4b8f5a"};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -78,18 +109,31 @@ const money=n=>"$"+Number(n||0).toLocaleString("en-US");
 const now=()=>new Date().toLocaleString("en-US",{timeZone:"America/New_York",dateStyle:"short",timeStyle:"short"})+" NY";
 
 function sample(){
- const t=(n,client,address,title,urgency,path,stage,extra)=>Object.assign({id:"HC-"+n,client,address,phone:"(609) 555-01"+(n%100),member:"Member",trade:"General",cover:"Not decided",title,desc:title,urgency,path,stage,quotes:[],lines:[],assignee:"",date:"",log:["Sample ticket"]},extra||{});
- return [
+ const t=(n,client,address,title,urgency,path,stage,extra)=>Object.assign({id:"HC-"+n,client,address,phone:"(609) 555-01"+(n%100),member:"Member",trade:"General",cover:"Not decided",title,desc:title,urgency,path,stage,quotes:[],lines:[],assignee:"",date:"",log:["Sample ticket"],email:"client"+n+"@example.com",resp:"Coordinator",observers:["Owner"],acts:[],comments:[],created:day(-(n%5))},extra||{});
+ const list=[
   t(1001,"Sample Client A","1 Example Lane","Water leaking under kitchen sink","Emergency","team","new",{trade:"Plumbing"}),
   t(1002,"Sample Client B","2 Example Road","AC not cooling upstairs","Soon","sub","sub",{trade:"HVAC",quotes:[{who:"Sample HVAC Co",amt:850}]}),
   t(1003,"Sample Client C","3 Example Court","Add shelves in mudroom","Routine","quote","internal",{trade:"Carpentry"}),
   t(1004,"Sample Client D","4 Example Drive","Sticking front door","Routine","team","sched",{trade:"Carpentry"}),
   t(1005,"Sample Client E","5 Example Way","Cracked shower grout","Soon","quote","client",{trade:"Tile",lines:[{what:"Labor",amt:300},{what:"Materials",amt:90}],price:390})];
+ list[0].acts=[{text:"Call the client back",due:day(-1),done:false}];
+ list[1].acts=[{text:"Chase the subcontractor quote",due:day(0),done:false}];
+ list[3].acts=[{text:"Confirm the visit with the client",due:day(2),done:false}];
+ return list;
 }
 let tickets;
 try{tickets=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!Array.isArray(tickets))tickets=sample();
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(tickets))}catch(e){}};
+let rules;
+try{rules=JSON.parse(localStorage.getItem(RKEY))}catch(e){}
+const freshRules=()=>Object.fromEntries(Object.entries(DEFRULES).map(([k,[text,days]])=>[k,{on:true,text,days}]));
+if(!rules)rules=freshRules();
+const saveRules=()=>{try{localStorage.setItem(RKEY,JSON.stringify(rules))}catch(e){}};
+function runRule(t){const r=rules[t.stage];if(r&&r.on&&!t.acts.some(a=>!a.done&&a.text===r.text)){t.acts.push({text:r.text,due:day(r.days),done:false});t.log.push(now()+": automation added activity: "+r.text)}}
+const open_=t=>t.acts.filter(a=>!a.done);
+const bucket=t=>{if(t.stage==="closed")return "";const d=open_(t).map(a=>a.due).sort()[0];return !d?"No activity":d<day()?"Overdue":d===day()?"Today":"Planned"};
+let view="Kanban",only="",month=day().slice(0,7);
 let toastTimer;
 function toast(m){const el=$("#msg");(($("#dlg").open)?$("#dlg"):document.body).appendChild(el);el.textContent=m;el.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.display="none",3200)}
 
@@ -122,24 +166,71 @@ function move(t,to){
  t.stage=to;t.log.push(`${now()}: moved ${back?"back ":""}to ${STAGES[to][0]}`);
  if(back&&["eval","sub","internal","client"].includes(to))t.approved=false;
  if(back)t.confirmed=false;
+ if(!back)runRule(t);
  save();render();
 }
 
-function render(){
+function cardHTML(t){
+ const late=open_(t).some(a=>a.due<day()),n=open_(t).length;
+ return `<div class="card" draggable="true" tabindex="0" data-id="${t.id}" style="--u:${UC[t.urgency]}"><div class="top"><div><span class="muted">${t.id}</span><b>${esc(t.title)}</b><div>${money(t.price)}</div><a href="#" data-open>${esc(t.client)}</a><div class="muted">${esc(t.address)}</div><div class="muted">${us(t.created)}</div></div>
+ <div class="icons"><span class="badge ${late?"late":""}" title="Open activities">${n}</span><a href="tel:${esc(t.phone.replace(/[^\d+]/g,""))}" title="Call">📞</a>${t.email?`<a href="mailto:${esc(t.email)}" title="Email">✉️</a>`:""}<button data-open title="Comments">💬${t.comments.length||""}</button></div></div>
+ <div class="muted">Responsible person</div><div class="who"><span class="av">${initials(t.resp)}</span>${esc(t.resp)}</div>${t.observers.length?`<div class="muted">Observers: ${t.observers.map(esc).join(", ")}</div>`:""}
+ <span class="chip ${t.urgency==="Emergency"?"e":""}">${t.urgency}</span><span class="chip">${esc(t.trade)}</span><span class="chip">${PATHS[t.path].name}</span>${t.declined?'<span class="chip e">Declined</span>':""}<br><button class="link" data-act>+ Activity</button></div>`;
+}
+function filtered(){
  const q=$("#q").value.toLowerCase(),fp=$("#fp").value,fu=$("#fu").value,order=Object.keys(UC);
- const list=tickets.filter(t=>(!fp||t.path===fp)&&(!fu||t.urgency===fu)&&(t.id+t.client+t.address+t.title).toLowerCase().includes(q))
+ return tickets.filter(t=>(!fp||t.path===fp)&&(!fu||t.urgency===fu)&&(!only||bucket(t)===only)&&($("#showClosed").checked||t.stage!=="closed")&&(t.id+t.client+t.address+t.title+t.resp).toLowerCase().includes(q))
   .sort((a,b)=>order.indexOf(a.urgency)-order.indexOf(b.urgency));
- $("#board").innerHTML=Object.entries(STAGES).filter(([k])=>k!=="closed"||$("#showClosed").checked).map(([k,[name,c]])=>{
+}
+const column=(key,name,color,cs,extra="")=>`<section class="col" data-s="${key}" style="--c:${color}"><h2>${name}<span class="muted">${cs.length}</span></h2>${extra}<div class="cards">${cs.map(cardHTML).join("")}</div></section>`;
+const views={
+ Kanban:list=>Object.entries(STAGES).filter(([k])=>k!=="closed"||$("#showClosed").checked).map(([k,[name,c]])=>{
   const cs=list.filter(t=>t.stage===k);
-  return `<section class="col" data-s="${k}" style="--c:${c}"><h2>${name}<span class="muted">${cs.length}</span></h2><div class="cards">${cs.map(t=>
-   `<div class="card" draggable="true" tabindex="0" data-id="${t.id}" style="--u:${UC[t.urgency]}"><span class="muted">${t.id}</span><b>${esc(t.title)}</b><div>${esc(t.client)}</div><div class="muted">${esc(t.address)}</div>
-   <span class="chip ${t.urgency==="Emergency"?"e":""}">${t.urgency}</span><span class="chip">${esc(t.trade)}</span><span class="chip">${PATHS[t.path].name}</span>${t.price?`<span class="chip">${money(t.price)}</span>`:""}${t.declined?'<span class="chip e">Declined</span>':""}</div>`).join("")}</div></section>`}).join("");
+  return column(k,name,c,cs,`<div class="total">${money(cs.reduce((a,t)=>a+(t.price||0),0))}</div>${k==="new"?'<button class="quick" data-quick>+ Quick ticket</button>':""}`)}).join(""),
+ List:list=>`<table><thead><tr><th>Ticket</th><th>Client</th><th>Stage</th><th>Urgency</th><th>Price</th><th>Responsible</th><th>Next activity</th></tr></thead><tbody>${list.map(t=>{const a=open_(t).sort((x,y)=>x.due.localeCompare(y.due))[0];
+  return `<tr data-id="${t.id}" tabindex="0"><td>${t.id}<br>${esc(t.title)}</td><td>${esc(t.client)}<br><span class="muted">${esc(t.address)}</span></td><td>${STAGES[t.stage][0]}</td><td>${t.urgency}</td><td>${money(t.price)}</td><td>${esc(t.resp)}</td><td>${a?esc(a.text)+"<br><span class='muted'>"+us(a.due)+"</span>":"None"}</td></tr>`}).join("")}</tbody></table>`,
+ Activities:list=>[["Overdue","#c62828"],["Today","#2e7d32"],["Planned","#2f80c3"],["No activity","#6b7785"]].map(([b,c])=>column(b,b,c,list.filter(t=>bucket(t)===b))).join(""),
+ Calendar:list=>{
+  const first=new Date(month+"-01T12:00:00Z"),days=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
+  const events=list.flatMap(t=>[...(t.date?[{d:t.date.slice(0,10),l:"Visit "+t.date.slice(11,16)+" · "+t.client,id:t.id}]:[]),...open_(t).map(a=>({d:a.due,l:a.text+" · "+t.client,id:t.id}))]);
+  let cells=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=>`<b>${d}</b>`).join("")+"<div></div>".repeat(first.getUTCDay());
+  for(let i=1;i<=days;i++){const d=month+"-"+String(i).padStart(2,"0");cells+=`<div class="day"><b>${i}</b>${events.filter(e=>e.d===d).map(e=>`<button class="ev" data-id="${e.id}" data-open>${esc(e.l)}</button>`).join("")}</div>`}
+  return `<div class="row" style="margin:0 0 8px"><button data-month="-1">‹</button><b>${first.toLocaleString("en-US",{month:"long",year:"numeric",timeZone:"UTC"})}</b><button data-month="1">›</button></div><div class="cal">${cells}</div>`}
+};
+function render(){
+ $("#tabs").innerHTML=Object.keys(views).map(v=>`<button data-view="${v}" class="${v===view?"on":""}">${v}</button>`).join("");
+ $("#counts").innerHTML=["Overdue","Today","Planned","No activity"].map(b=>`<button class="count ${only===b?"on":""}" data-only="${b}"><b>${tickets.filter(t=>bucket(t)===b).length}</b>${b}</button>`).join(" ");
+ const el=$("#board"),x=el.scrollLeft;el.className=view;el.innerHTML=views[view](filtered());el.scrollLeft=x;
+ $("#sl").hidden=$("#sr").hidden=view!=="Kanban";
+}
+
+function quickTicket(){
+ $("#box").innerHTML=`<h3>Quick ticket</h3><form id="f"><div class="grid"><label>Client name *<input name="client" required></label><label>Phone *<input name="phone" required></label><label class="full">Problem in one line *<input name="title" required></label></div><div class="muted">You can fill in the rest later. Pick the path in Evaluation.</div><div class="row"><button class="main">Save</button><button type="button" data-x>Cancel</button></div></form>`;
+ $("#f").onsubmit=e=>{e.preventDefault();addTicket(Object.fromEntries(new FormData(e.target)))};
+ $("#dlg").showModal();
+}
+function addTicket(d,observers=[]){
+ const n=Math.max(1000,...tickets.map(t=>+t.id.slice(3)))+1;
+ const t=Object.assign({address:"",email:"",member:"Member",trade:"General",cover:"Not decided",urgency:"Soon",path:"team",desc:"",resp:"Coordinator"},d,{id:"HC-"+n,observers,stage:"new",quotes:[],lines:[],acts:[],comments:[],assignee:"",date:"",created:day(),log:[now()+": ticket created"]});
+ tickets.push(t);runRule(t);save();render();$("#dlg").close();toast("Ticket HC-"+n+" created");
+}
+function showRules(){
+ $("#box").innerHTML=`<h3>Automation rules</h3><div class="muted">When a ticket enters a stage, add this activity. Nothing is sent to anyone.</div>${Object.entries(rules).map(([k,r])=>`<div class="panel" data-r="${k}"><label style="flex-direction:row"><input type="checkbox" data-f="on" ${r.on?"checked":""}> <b>${STAGES[k][0]}</b></label><div class="row"><input data-f="text" value="${esc(r.text)}" style="flex:1"><span>due in</span><input data-f="days" type="number" min="0" value="${r.days}" style="width:70px"><span>days</span></div></div>`).join("")}<div class="row"><button data-x>Done</button></div>`;
+ $("#box").onchange=e=>{const f=e.target.dataset.f;if(!f)return;const r=rules[e.target.closest("[data-r]").dataset.r];r[f]=f==="on"?e.target.checked:f==="days"?Math.max(0,+e.target.value):e.target.value.trim();saveRules()};
+ $("#dlg").showModal();
 }
 
 const board=$("#board");let drag;
-board.addEventListener("click",e=>{const c=e.target.closest(".card");if(c)openTicket(c.dataset.id)});
-board.addEventListener("keydown",e=>{const c=e.target.closest(".card");if(c&&e.key==="Enter"){e.preventDefault();openTicket(c.dataset.id)}});
-board.addEventListener("dragstart",e=>{const c=e.target.closest(".card");if(!c)return;drag=tickets.find(t=>t.id===c.dataset.id);e.dataTransfer.setData("text",drag.id);
+board.addEventListener("click",e=>{
+ if(e.target.closest("[data-quick]"))return quickTicket();
+ const m=e.target.closest("[data-month]");
+ if(m){const d=new Date(month+"-15T12:00:00Z");d.setUTCMonth(d.getUTCMonth()+ +m.dataset.month);month=d.toISOString().slice(0,7);return render()}
+ const a=e.target.closest("a[href^='tel:'],a[href^='mailto:']");if(a)return;
+ const c=e.target.closest("[data-id]");if(!c)return;
+ e.preventDefault();openTicket(c.dataset.id);
+ if(e.target.closest("[data-act]"))$("#act")?.focus()});
+board.addEventListener("keydown",e=>{const c=e.target.matches(".card,tr[data-id]")&&e.target;if(c&&e.key==="Enter"){e.preventDefault();openTicket(c.dataset.id)}});
+board.addEventListener("dragstart",e=>{const c=e.target.closest&&e.target.closest(".card");if(!c||view!=="Kanban")return;drag=tickets.find(t=>t.id===c.dataset.id);e.dataTransfer.setData("text",drag.id);
  board.querySelectorAll(".col").forEach(col=>col.classList.add(canMove(drag,col.dataset.s)?"no":"ok"))});
 board.addEventListener("dragover",e=>{if(e.target.closest(".col"))e.preventDefault()});
 board.addEventListener("drop",e=>{const col=e.target.closest(".col");e.preventDefault();if(col&&drag)move(drag,col.dataset.s)});
@@ -152,6 +243,8 @@ function newTicket(){
  $("#box").innerHTML=`<h3>New ticket (complaint form)</h3><form id="f"><div class="grid">
  <label>Client name *<input name="client" required></label><label>Phone *<input name="phone" required></label>
  <label class="full">Home address *<input name="address" required></label>
+ <label>Email<input name="email" type="email"></label><label>Responsible person<select name="resp">${opts(PEOPLE,"Coordinator")}</select></label>
+ <div class="full row"><span class="muted">Observers</span>${PEOPLE.map(p=>`<label style="flex-direction:row"><input type="checkbox" name="obs" value="${p}" ${p==="Owner"?"checked":""}>${p}</label>`).join("")}</div>
  <label>Membership<select name="member">${opts(["Member","Not a member"])}</select></label>
  <label>Trade<select name="trade">${opts(["General","Plumbing","Electrical","HVAC","Roofing","Carpentry","Tile","Painting","Appliance"])}</select></label>
  <label>Urgency<select name="urgency">${opts(["Emergency","Soon","Routine"],"Soon")}</select></label>
@@ -160,10 +253,7 @@ function newTicket(){
  <label class="full">What did the client say?<textarea name="desc" rows="3"></textarea></label>
  <div class="full"><div class="muted">How will this be handled? *</div>${pathPicker()}</div></div>
  <div class="row"><button class="main">Save ticket</button><button type="button" data-x>Cancel</button></div></form>`;
- $("#f").onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
-  const n=Math.max(1000,...tickets.map(t=>+t.id.slice(3)))+1;
-  tickets.push(Object.assign(d,{id:"HC-"+n,stage:"new",quotes:[],lines:[],assignee:"",date:"",log:[now()+": ticket created"]}));
-  save();render();$("#dlg").close();toast("Ticket HC-"+n+" created")};
+ $("#f").onsubmit=e=>{e.preventDefault();const fd=new FormData(e.target),d=Object.fromEntries(fd);delete d.obs;addTicket(d,fd.getAll("obs"))};
  $("#dlg").showModal();
 }
 
@@ -193,6 +283,9 @@ function openTicket(id){
  <div class="muted">${t.urgency} · ${esc(t.trade)} · ${esc(t.member)} · Pays: ${esc(t.cover)}</div><p>${esc(t.desc)}</p>
  <div class="steps">${f.map((s,n)=>`<span class="${n<i?"done":n===i?"now":""}">${STAGES[s][0]}</span>`).join("")}</div>
  <div class="panel">${stagePanel(t)}</div>
+ <div class="panel"><label>Responsible person<select id="resp">${opts(PEOPLE,t.resp)}</select></label><div class="muted">Observers: ${t.observers.map(esc).join(", ")||"None"}</div></div>
+ <div class="panel"><b>Activities</b><ul>${t.acts.map((a,n)=>`<li>${a.done?"<s>"+esc(a.text)+"</s>":esc(a.text)} <span class="muted">due ${us(a.due)}</span> ${a.done?"":`<button data-a="done" data-i="${n}">Done</button>`}</li>`).join("")||"<li>None</li>"}</ul><div class="row"><input id="act" placeholder="New activity" style="flex:1"><input id="due" type="date" value="${day()}"><button data-a="addAct">+ Activity</button></div></div>
+ <div class="panel"><b>Comments</b><ul>${t.comments.map(c=>`<li>${esc(c.text)} <span class="muted">${esc(c.at)}</span></li>`).join("")||"<li>None</li>"}</ul><div class="row"><input id="com" placeholder="Write a comment" style="flex:1"><button data-a="addCom">Add</button></div></div>
  <div class="row">${i>0&&!t.declined?`<button data-a="back">← ${STAGES[prevStage(t)][0]}</button>`:""}${nextStage(t)&&!t.declined?`<button class="main" data-a="next">Move to ${STAGES[nextStage(t)][0]} →</button>`:""}<button data-x>Done</button></div>
  <details><summary class="muted">History</summary><ul class="muted">${t.log.map(l=>`<li>${esc(l)}</li>`).join("")}</ul></details>`;
  const box=$("#box");
@@ -202,6 +295,7 @@ function openTicket(id){
   else if(el.id==="assignee")t.assignee=el.value.trim();
   else if(el.id==="date")t.date=el.value;
   else if(el.id==="confirmed")t.confirmed=el.checked;
+  else if(el.id==="resp")t.resp=el.value;
   else return;
   save();render();if(el.name==="path")openTicket(id)};
  box.onclick=e=>{const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
@@ -210,6 +304,9 @@ function openTicket(id){
   if(a==="back")move(t,prevStage(t));
   if(a==="addQuote"||a==="addLine"){const what=v("#a"),amt=+v("#b");if(!what||!(amt>0)){toast("Enter a name and an amount.");return}
    if(a==="addQuote")t.quotes.push({who:what,amt});else{t.lines.push({what,amt});t.price=t.lines.reduce((s,l)=>s+l.amt,0)}}
+  if(a==="done"){t.acts[+b.dataset.i].done=true;t.log.push(now()+": activity done: "+t.acts[+b.dataset.i].text)}
+  if(a==="addAct"){if(!v("#act")||!v("#due")){toast("Enter the activity and a date.");return}t.acts.push({text:v("#act"),due:v("#due"),done:false})}
+  if(a==="addCom"){if(!v("#com"))return;t.comments.push({text:v("#com"),at:now()})}
   if(a==="pick"){t.pick=+b.dataset.i;if(!t.price)t.price=t.quotes[t.pick].amt;t.log.push(now()+": chose quote from "+t.quotes[t.pick].who)}
   if(a==="approve"){t.approved=true;t.log.push(now()+": client approved "+money(t.price))}
   if(a==="decline"){t.declined=true;t.log.push(now()+": client declined")}
@@ -221,7 +318,12 @@ function openTicket(id){
 $("#dlg").addEventListener("click",e=>{if(e.target.closest("[data-x]"))$("#dlg").close()});
 $("#dlg").addEventListener("close",()=>{$("#box").onclick=$("#box").onchange=null});
 $("#new").onclick=newTicket;
-$("#reset").onclick=()=>{tickets=sample();save();render();toast("Demo reset")};
+$("#tabs").onclick=e=>{const b=e.target.closest("[data-view]");if(b){view=b.dataset.view;render()}};
+$("#counts").onclick=e=>{const b=e.target.closest("[data-only]");if(b){only=only===b.dataset.only?"":b.dataset.only;render()}};
+$("#rules").onclick=showRules;
+$("#sl").onclick=()=>board.scrollBy({left:-520,behavior:"smooth"});
+$("#sr").onclick=()=>board.scrollBy({left:520,behavior:"smooth"});
+$("#reset").onclick=()=>{tickets=sample();rules=freshRules();only="";save();saveRules();render();toast("Demo reset")};
 $("#fp").innerHTML+=Object.entries(PATHS).map(([k,p])=>`<option value="${k}">${p.name}</option>`).join("");
 ["#q","#fp","#fu","#showClosed"].forEach(s=>$(s).addEventListener("input",render));
 render();

@@ -36,3 +36,7 @@ A call comes in, a ticket is created with the complaint form, and the chosen pat
 2. Should the owner approve every quote before the client sees it?
 3. What is free under the plan or builder warranty, and what is billed?
 4. Who besides the owner can create and move tickets?
+
+## Board functions
+
+Kanban, List, Activities and Calendar views, stage totals, quick ticket, activities, responsible person, observers, comments, call and email links, search and filters, and simple automation rules that add an activity when a ticket enters a stage.
